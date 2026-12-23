@@ -4,6 +4,7 @@ import {
   Activity,
   Bell,
   Building2,
+  Command,
   Crosshair,
   Database,
   FileCheck2,
@@ -12,6 +13,7 @@ import {
   Layers,
   LogOut,
   Menu,
+  Mic,
   Moon,
   Play,
   Shield,
@@ -25,6 +27,7 @@ import {
 } from 'lucide-react';
 import type { MachineFingerprint, Severity, WebhookEndpoint } from './core/types';
 import type { BatchAlertAction, BatchAlertOperationResult } from './core/batchAlerts';
+import type { VoiceActionId } from './core/voiceCommandParser';
 import {
   getBreachDrillScenario,
   type BreachDrillScenario,
@@ -39,8 +42,12 @@ import {
   type ProtectedPortalKind,
 } from './components/ProtectedPortalWrapper';
 import { StartLoginView } from './components/StartLoginView';
-import { OverviewAlertsView } from './components/OverviewAlertsView';
+import {
+  OverviewAlertsView,
+  type OverviewExternalFilterCommand,
+} from './components/OverviewAlertsView';
 import { PhoneAttackerModal } from './components/PhoneAttackerModal';
+import { VoiceCommandModal } from './components/VoiceCommandModal';
 import {
   DemoPresenterDock,
   HARBOR_FINCH_DEMO_STEPS,
@@ -221,6 +228,9 @@ export default function App() {
   );
   const [a11yPrefs, setA11yPrefs] = useState<AccessibilityPrefs>(loadAccessibilityPrefs);
   const [a11yModalOpen, setA11yModalOpen] = useState(false);
+  const [voiceModalOpen, setVoiceModalOpen] = useState(false);
+  const [overviewFilterCommand, setOverviewFilterCommand] =
+    useState<OverviewExternalFilterCommand | null>(null);
   const [phoneModalOpen, setPhoneModalOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [demoActive, setDemoActive] = useState(false);
@@ -263,6 +273,18 @@ export default function App() {
     document.documentElement.lang = lang;
     window.localStorage.setItem('sentinel-lang', lang);
   }, [lang]);
+
+  // Global Cmd+K / Ctrl+K shortcut for lightweight Voice & Natural-Language Command Modal
+  useEffect(() => {
+    const handleGlobalShortcut = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setVoiceModalOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleGlobalShortcut);
+    return () => window.removeEventListener('keydown', handleGlobalShortcut);
+  }, []);
 
   // Support ?demo=1 direct route on initial load
   useEffect(() => {
@@ -429,12 +451,15 @@ export default function App() {
     }
   };
 
-  const handleToggleTheme = () => {
-    const nextTheme: ThemeMode = theme === 'light' ? 'dark' : 'light';
+  const handleSetTheme = (nextTheme: ThemeMode) => {
     setTheme(nextTheme);
     if (user) {
       void updateOperatorPreferences(user.uid, { preferredTheme: nextTheme }).catch(() => {});
     }
+  };
+
+  const handleToggleTheme = () => {
+    handleSetTheme(theme === 'light' ? 'dark' : 'light');
   };
 
   const handleSignOut = async () => {
@@ -859,6 +884,112 @@ export default function App() {
     setActiveView('overview');
   };
 
+  const isInAdminPortal = entryRoute === 'admin' && portal === 'admin' && Boolean(user);
+
+  const handleExecuteVoiceAction = (actionId: VoiceActionId) => {
+    switch (actionId) {
+      case 'nav:overview':
+        navigateToPortal('admin');
+        setActiveView('overview');
+        return;
+      case 'nav:executive':
+        navigateToPortal('admin');
+        setActiveView('executive');
+        return;
+      case 'nav:fingerprints':
+        navigateToPortal('admin');
+        setActiveView('fingerprints');
+        return;
+      case 'nav:honey_traps':
+        navigateToPortal('admin');
+        setActiveView('honey_traps');
+        return;
+      case 'nav:drift_toolkit':
+        navigateToPortal('admin');
+        setActiveView('drift_toolkit');
+        return;
+      case 'nav:vault':
+        navigateToPortal('admin');
+        setActiveView('vault');
+        return;
+      case 'nav:webhooks':
+        navigateToPortal('admin');
+        setActiveView('webhooks');
+        return;
+      case 'nav:ai_studio':
+        navigateToPortal('admin');
+        setActiveView('ai_studio');
+        return;
+      case 'nav:architecture':
+        navigateToPortal('admin');
+        setActiveView('architecture');
+        return;
+      case 'modal:breach_drill':
+        navigateToPortal('admin');
+        setDrillModalOpen(true);
+        return;
+      case 'modal:security_chat':
+        navigateToPortal('admin');
+        setChatOpen(true);
+        return;
+      case 'modal:notifications':
+        navigateToPortal('admin');
+        setDrawerOpen(true);
+        return;
+      case 'modal:attacker_link':
+        navigateToPortal('admin');
+        setPhoneModalOpen(true);
+        return;
+      case 'modal:accessibility':
+        setA11yModalOpen(true);
+        return;
+      case 'action:refresh_alerts':
+        void refresh({ emitNewToasts: true });
+        return;
+      case 'action:start_demo':
+        handleStartDemo();
+        return;
+      case 'action:toggle_theme':
+        handleToggleTheme();
+        return;
+      case 'action:set_dark_theme':
+        handleSetTheme('dark');
+        return;
+      case 'action:set_light_theme':
+        handleSetTheme('light');
+        return;
+      case 'filter:severity_critical':
+        navigateToPortal('admin');
+        setActiveView('overview');
+        setOverviewFilterCommand({ nonce: Date.now(), type: 'critical' });
+        return;
+      case 'filter:severity_high':
+        navigateToPortal('admin');
+        setActiveView('overview');
+        setOverviewFilterCommand({ nonce: Date.now(), type: 'high' });
+        return;
+      case 'filter:status_open':
+        navigateToPortal('admin');
+        setActiveView('overview');
+        setOverviewFilterCommand({ nonce: Date.now(), type: 'open' });
+        return;
+      case 'filter:reset':
+        navigateToPortal('admin');
+        setActiveView('overview');
+        setOverviewFilterCommand({ nonce: Date.now(), type: 'reset' });
+        return;
+      case 'portal:admin':
+        void handleSelectPortalFromLanding('admin');
+        return;
+      case 'portal:attacker':
+        void handleSelectPortalFromLanding('attacker');
+        return;
+      case 'portal:home':
+        openLandingPage();
+        return;
+    }
+  };
+
   // Public Landing Page — always accessible for portal selection without forcing immediate popup
   if (entryRoute === 'landing') {
     return (
@@ -880,6 +1011,13 @@ export default function App() {
           onSignOut={handleSignOut}
           connectedAttackers={connectedAttackers}
           onOpenAccessibility={() => setA11yModalOpen(true)}
+        />
+        <VoiceCommandModal
+          open={voiceModalOpen}
+          isInAdminPortal={false}
+          lang={lang}
+          onClose={() => setVoiceModalOpen(false)}
+          onExecuteAction={(actionId) => handleExecuteVoiceAction(actionId)}
         />
         <AccessibilityModal
           open={a11yModalOpen}
@@ -1257,6 +1395,22 @@ export default function App() {
               </div>
 
               <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                {/* Cmd+K Voice & Natural-Language Action Trigger */}
+                <button
+                  type="button"
+                  onClick={() => setVoiceModalOpen(true)}
+                  data-testid="topbar-cmdk-btn"
+                  aria-label="Open quick voice and natural-language actions (Cmd+K)"
+                  title="Quick Voice & Natural-Language Actions (⌘K / Ctrl+K)"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md border border-[var(--sentinel-border)] bg-[var(--sentinel-suede)] text-[var(--sentinel-ink)] hover:border-[var(--sentinel-accent)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Mic className="w-3.5 h-3.5 text-[var(--sentinel-accent)] shrink-0" aria-hidden="true" />
+                  <span className="hidden lg:inline">Voice Actions</span>
+                  <span className="inline-flex items-center gap-0.5 font-mono text-[10px] text-[var(--sentinel-ink-muted)]">
+                    <Command className="w-2.5 h-2.5" aria-hidden="true" />K
+                  </span>
+                </button>
+
                 {/* Language Toggle */}
                 <label
                   className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-semibold rounded-md border border-[var(--sentinel-border)] bg-[var(--sentinel-suede)] text-[var(--sentinel-ink)] shrink-0"
@@ -1571,6 +1725,7 @@ export default function App() {
                         onRefreshAlerts={refresh}
                         lastSyncedAt={lastSyncedAt}
                         busyAction={busyAction}
+                        externalFilterCommand={overviewFilterCommand}
                       />
                     )}
 
@@ -1714,6 +1869,13 @@ export default function App() {
         </div>
       )}
       </ProtectedPortalWrapper>
+      <VoiceCommandModal
+        open={voiceModalOpen}
+        isInAdminPortal={isInAdminPortal}
+        lang={lang}
+        onClose={() => setVoiceModalOpen(false)}
+        onExecuteAction={(actionId) => handleExecuteVoiceAction(actionId)}
+      />
       <AccessibilityModal
         open={a11yModalOpen}
         prefs={a11yPrefs}

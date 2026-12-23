@@ -28,12 +28,19 @@ import type { UiCopy } from '../lib/i18n';
 import { formatRelativeTime, formatUtcTime, severityLabel, severityTextClass } from '../lib/format';
 import { downloadCsvFile, formatAuditExportDate } from '../lib/csv';
 import { BatchAlertConfirmModal } from './BatchAlertConfirmModal';
+import { AlertHourlyHeatmap } from './AlertHourlyHeatmap';
+import type { HourlyHeatmapCell } from '../core/alertHeatmap';
 import {
   INITIAL_FILTER_STATE,
   SearchFilterBar,
   matchesTimestampFilter,
   type FilterBarState,
 } from './SearchFilterBar';
+
+export interface OverviewExternalFilterCommand {
+  nonce: number;
+  type: 'critical' | 'high' | 'open' | 'reset';
+}
 
 interface OverviewAlertsViewProps {
   snapshot: SystemSnapshot;
@@ -59,6 +66,7 @@ interface OverviewAlertsViewProps {
   onRefreshAlerts: (options?: { emitNewToasts?: boolean }) => Promise<boolean>;
   lastSyncedAt: string | null;
   busyAction: string | null;
+  externalFilterCommand?: OverviewExternalFilterCommand | null;
 }
 
 const AUTO_REFRESH_STORAGE_KEY = 'sentinel-overview-auto-refresh-30s';
@@ -92,9 +100,11 @@ export function OverviewAlertsView({
   onRefreshAlerts,
   lastSyncedAt,
   busyAction,
+  externalFilterCommand = null,
 }: OverviewAlertsViewProps) {
   const [statusFilter, setStatusFilter] = useState<'all' | 'open' | 'contained' | 'dismissed' | 'resolved'>('all');
   const [filterState, setFilterState] = useState<FilterBarState>(INITIAL_FILTER_STATE);
+  const [selectedHeatmapCell, setSelectedHeatmapCell] = useState<HourlyHeatmapCell | null>(null);
   const [selectedBatchIds, setSelectedBatchIds] = useState<Set<string>>(() => new Set());
   const [pendingBatchAction, setPendingBatchAction] = useState<BatchAlertAction | null>(null);
   const [batchResultNotice, setBatchResultNotice] = useState<{
@@ -122,6 +132,33 @@ export function OverviewAlertsView({
       window.localStorage.setItem(AUTO_REFRESH_STORAGE_KEY, String(autoRefreshEnabled));
     }
   }, [autoRefreshEnabled]);
+
+  // Apply natural-language / Cmd+K voice filter commands when dispatched from App
+  useEffect(() => {
+    if (!externalFilterCommand) return;
+    if (externalFilterCommand.type === 'reset') {
+      setStatusFilter('all');
+      setFilterState(INITIAL_FILTER_STATE);
+      setSelectedHeatmapCell(null);
+      return;
+    }
+    if (externalFilterCommand.type === 'critical') {
+      setStatusFilter('all');
+      setSelectedHeatmapCell(null);
+      setFilterState((prev) => ({ ...prev, severity: 'critical' }));
+      return;
+    }
+    if (externalFilterCommand.type === 'high') {
+      setStatusFilter('all');
+      setSelectedHeatmapCell(null);
+      setFilterState((prev) => ({ ...prev, severity: 'high' }));
+      return;
+    }
+    if (externalFilterCommand.type === 'open') {
+      setStatusFilter('open');
+      setSelectedHeatmapCell(null);
+    }
+  }, [externalFilterCommand]);
 
   // Close View Settings popover on outside click or Escape
   useEffect(() => {
@@ -227,7 +264,23 @@ export function OverviewAlertsView({
   const filteredAlerts = useMemo(() => {
     const q = filterState.query.trim().toLowerCase();
     const ipQuery = filterState.sourceIp.trim().toLowerCase();
+    const heatmapIdSet =
+      selectedHeatmapCell && selectedHeatmapCell.alertIds.length > 0
+        ? new Set(selectedHeatmapCell.alertIds)
+        : null;
     return snapshot.alerts.filter((alert) => {
+      if (selectedHeatmapCell) {
+        if (heatmapIdSet) {
+          if (!heatmapIdSet.has(alert.id)) return false;
+        } else {
+          const parsed = new Date(alert.createdAt);
+          if (Number.isNaN(parsed.getTime())) return false;
+          const dateKey = `${parsed.getUTCFullYear()}-${String(parsed.getUTCMonth() + 1).padStart(2, '0')}-${String(parsed.getUTCDate()).padStart(2, '0')}`;
+          if (dateKey !== selectedHeatmapCell.dateKey || parsed.getUTCHours() !== selectedHeatmapCell.hour) {
+            return false;
+          }
+        }
+      }
       if (statusFilter !== 'all' && alert.status !== statusFilter) return false;
       if (filterState.severity !== 'all' && alert.severity !== filterState.severity) return false;
       if (ipQuery && !alert.sourceIp.toLowerCase().includes(ipQuery)) return false;
@@ -244,7 +297,7 @@ export function OverviewAlertsView({
         formatUtcTime(alert.createdAt).toLowerCase().includes(q)
       );
     });
-  }, [snapshot.alerts, statusFilter, filterState]);
+  }, [snapshot.alerts, statusFilter, filterState, selectedHeatmapCell]);
 
   // Prune any batch selections whose alert IDs no longer exist in the current snapshot
   useEffect(() => {
@@ -600,6 +653,15 @@ export function OverviewAlertsView({
         </div>
       </section>
 
+      {/* D3 7-Day × 24-Hour Alert Frequency & Anomalous Spike Heatmap */}
+      <AlertHourlyHeatmap
+        alerts={snapshot.alerts}
+        fingerprints={snapshot.fingerprints}
+        recentEvents={snapshot.recentEvents}
+        selectedCell={selectedHeatmapCell}
+        onSelectCell={setSelectedHeatmapCell}
+      />
+
       {/* Top Search & Filtering Bar: Severity, Source IP, Timestamp, and Keyword */}
       <SearchFilterBar
         value={filterState}
@@ -607,6 +669,7 @@ export function OverviewAlertsView({
         onReset={() => {
           setFilterState(INITIAL_FILTER_STATE);
           setStatusFilter('all');
+          setSelectedHeatmapCell(null);
         }}
         availableIps={availableIps}
         matchedCount={filteredAlerts.length}
@@ -773,6 +836,7 @@ export function OverviewAlertsView({
                   onClick={() => {
                     setStatusFilter('all');
                     setFilterState(INITIAL_FILTER_STATE);
+                    setSelectedHeatmapCell(null);
                   }}
                   className="mt-3 px-3 py-1.5 text-xs font-semibold text-[var(--sentinel-teal)] border border-[var(--sentinel-teal)] rounded-md cursor-pointer"
                 >
